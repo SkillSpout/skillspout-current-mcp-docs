@@ -12,13 +12,24 @@ The SkillSpout Current is SkillSpout's AI-adoption platform for member companies
 
 **What this server is:** "The SkillSpout Current" is the public, member-facing MCP server for The Current platform. It gives you programmatic access to your own account's agents, workflows, learning content, resources, and surveys directly from an MCP-enabled AI client (e.g. Claude).
 
-**How to connect:** Add "The SkillSpout Current" as an MCP connector in your AI client's connector/marketplace settings and complete the OAuth sign-in with your SkillSpout Current account. Once connected, the tools below become available in your session. Call `whoami` first to confirm you're connected as the right account.
+**Server URL:** `https://current.skillspout.com/mcp`
+
+**How to connect:** Add "The SkillSpout Current" to your AI client as a custom MCP connector using the server URL above, then sign in with your SkillSpout account through the OAuth sign-in. If your account needs a multi-factor step, you complete it during sign-in. Once connected, the tools below become available in your session. Call `whoami` first to confirm you're connected as the right account.
+
+- **Claude:** your organization's Owner adds the custom connector; members then choose **Connect** and sign in.
+- **ChatGPT (early access):** add it as a custom MCP server (plugin) using the server URL, and sign in with OAuth.
+- **Microsoft 365 Copilot:** set up through your organization's admin. Ask SkillSpout for help with the setup.
+
+Exact menu names differ by client and plan; follow your client's own instructions for adding a custom MCP connector.
 
 **Access & permission boundaries:** Every tool on this server is scoped to **you** — all "list_my_*" and "get_my_*" tools return only data you personally own, are assigned, or (for company admins) that belongs to your company. There is no way to view another member's private data through this server. A few notes:
 
 - `list_my_agents` and `list_my_workflows`: company admins see every agent/workflow in their company; everyone else sees only items they personally own.
 - `create_my_agent` and `create_my_workflow`: you can only create records owned by you, in your own company. You cannot create on behalf of another user or company.
 - `list_my_courses`, `list_my_playbooks`, `list_my_resources`, and `list_my_assigned_videos` return your personal "My Learning" set — the deduped union of direct assignments, company-wide assignments, recommendations, and pins — filtered to what your company's current AI-adoption stage makes eligible.
+- `get_my_next_step` answers from the same My Courses read as `list_my_courses`, so you and your AI client name the same course.
+- An account limited to an assigned survey sees only `whoami`, `list_free_content`, `list_my_survey_assignments`, and `submit_my_survey`; every other tool is withheld.
+- `create_my_workflow` is only offered when process uploads are turned on for your company.
 - `submit_my_survey` only works on assignments that are actually yours and still active (not already completed, expired, or cancelled).
 
 ## Account
@@ -116,20 +127,28 @@ The SkillSpout Current is SkillSpout's AI-adoption platform for member companies
 
 ### list_my_courses
 
-**Purpose:** List the courses assigned to you — the deduped union of your direct course assignments and your company's course assignments, filtered to courses your company's current AI-adoption stage is eligible for (the same rule the portal's My Learning page applies). **Parameters:**
+**Purpose:** List your courses, as the portal's My Courses shows them: the courses assigned to you (the deduped union of your direct assignments and your company's assignments, filtered to courses your company's current AI-adoption stage is eligible for), plus the course collections you hold and your engagement courses. **Parameters:**
 
-- `limit` (integer, optional) — 1–100, default 50.
-- `source` (enum, optional) — `all` (default), `assigned` (direct assignments only), or `company` (company-wide assignments only).
+- `limit` (integer, optional) — 1–100, default 50. Caps the assigned courses only; collections and engagement courses are not capped by it.
+- `source` (enum, optional) — `all` (default; assigned courses plus your collections and engagement courses), `assigned` (direct assignments only), or `company` (company-wide assignments only). Collections and engagement courses are listed only when `source` is `all`.
 
-**When to use it:** To see your current learning queue before opening a course with `get_my_course`.
+**Result notes:** Each collection is a course marked `isCollection: true`, with its opened / of / coming counts. Each engagement course is marked `isEngagement: true`, with its status, dates, and lead's display name. For both, `courseId` is the collection's or engagement's own id. After the assigned courses they come in My Courses' order: open engagement courses, collections, then finished engagement courses. Some accounts may see fewer items here than in the portal. **When to use it:** To see your current learning queue before opening a course with `get_my_course`.
 
 ### get_my_course
 
-**Purpose:** Fetch a single course assigned to you. **Parameters:**
+**Purpose:** Fetch a single course, collection, or engagement course. **Parameters:**
 
 - `course_id` (integer, required) — The `courseId` field from a `list_my_courses` row.
+- `is_collection` (boolean, optional) — Pass `true` for a row marked `isCollection: true`. Collection ids and assigned-course ids are separate id spaces.
+- `is_engagement` (boolean, optional) — Pass `true` for a row marked `isEngagement: true`. Engagement ids are a separate id space. Never pass together with `is_collection`.
 
-**When to use it:** To view one course's detail. Returns a not_found error if it's not in your assigned set.
+**Result notes:** A collection returns its items in course order, each with its type, a link, and whether you have opened it, plus the opened-of-total count. An engagement course returns its items in the page's order (dated materials and asks, newest first, then its contents by type), each with its type, a link, done or open for an ask or assigned item, and its date. **When to use it:** To view one course's detail. Returns a not_found error if it's not in your set (or is a collection or engagement course that isn't open to you); the message tells you when you need to set a flag.
+
+### get_my_next_step
+
+**Availability:** From 16 December 2026.
+
+**Purpose:** Answer "what should I do next in my course?" Returns the one course the portal's Home shows you (with its opened-of-total count) and the first item, in course order, that you can open and haven't opened yet, with its type, section, and link. **Parameters:** None. **Result notes:** When nothing has arrived yet, it says when the first items arrive; when you've opened everything, it says so and names no item. `message` is one plain sentence you can pass on as is. To see every item of that course, call `get_my_course` with its `courseId`. **When to use it:** When you ask "what is my next step?"
 
 ## Playbooks
 
@@ -155,7 +174,7 @@ The SkillSpout Current is SkillSpout's AI-adoption platform for member companies
 - `source` (enum, optional) — `all` (default), `assigned`, `recommended`, `kb`, or `pinned`.
 - `type` (enum, optional) — Filter to one resource type: `prompt`, `agent`, `skill`, `template`, `video` (Library) or `document`, `video_recording`, `audio_recording`, `presentation`, `interactive` (knowledge base — `prompt` is shared across both).
 
-**Content shape note:** Each resource's `content` field shape depends on `resourceType` — prompts return inline text (`{type:"text", bodyText}`); agent/skill/template/video items return an external link (`{type:"link", url, platform}`); knowledge-base file-backed types return a portal view URL requiring your portal login (`{type:"portal_resource", resourceId, viewUrl, requiresPortalAuth:true}`). **When to use it:** As your one-stop list of everything assigned to you across Library and Knowledge Base.
+**Content shape note:** Each resource's `content` field shape depends on `resourceType` — prompts return inline text (`{type:"text", bodyText}`); agent/skill/template/video items return a link (`{type:"link", url, platform}`; a video hosted in The SkillSpout Current links to its page there, with platform `the_current`); knowledge-base file-backed types return a portal view URL requiring your portal login (`{type:"portal_resource", resourceId, viewUrl, requiresPortalAuth:true}`). **When to use it:** As your one-stop list of everything assigned to you across Library and Knowledge Base.
 
 ### get_my_resource
 
@@ -169,7 +188,7 @@ The SkillSpout Current is SkillSpout's AI-adoption platform for member companies
 
 ### list_my_assigned_videos
 
-**Purpose:** List the videos assigned to you — the deduped union of your direct library assignments, your recommendations, and your knowledge-base resources. Returns playable links (for library videos) or a portal view URL (for knowledge-base resource videos). **Parameters:**
+**Purpose:** List the videos assigned to you — the deduped union of your direct library assignments, your recommendations, and your knowledge-base resources. Each video's `play` is a link to open it: its page in The SkillSpout Current for a video hosted there, its own external link (e.g. YouTube) otherwise, or a portal view URL for a knowledge-base video. In clients that support embedded views, the result is shown in a "Your videos" view. **Parameters:**
 
 - `limit` (integer, optional) — 1–100, default 50.
 - `source` (enum, optional) — `all` (default), `assigned`, `recommended`, or `kb`.
@@ -182,20 +201,43 @@ The SkillSpout Current is SkillSpout's AI-adoption platform for member companies
 
 - `video_id` (string, required) — The composite id from `list_my_assigned_videos`, e.g. `"library:123"` or `"resource:45"`.
 
-**When to use it:** To pull one video's playable access/link. Returns a not_found error if it isn't in your assigned set.
+**When to use it:** To pull one video's link (its page in The SkillSpout Current for a video hosted there). Returns a not_found error if it isn't in your assigned set.
 
 ## Surveys
 
 ### list_my_survey_assignments
 
-**Purpose:** List the surveys assigned to **you**, including each question set and your existing responses (if any). **Parameters:** None. **When to use it:** To find the `assignment_id` you need for `submit_my_survey`, or to review what you've already answered.
+**Purpose:** List the surveys assigned to **you**, including each question set and your existing responses (if any). Each question carries a `responseKey` (e.g. `q_5`): answer it under that key. A question with `visibleIf {questionId, in}` is shown only while the question it names has an answer listed in `in`; while hidden it is never required and any answer to it is dropped. **Parameters:** None. **When to use it:** To find the `assignment_id` you need for `submit_my_survey`, or to review what you've already answered.
 
 ### submit_my_survey
 
 **Purpose:** Submit responses to a survey assigned to you. **Parameters:**
 
 - `assignment_id` (integer, required) — The survey assignment id from `list_my_survey_assignments`.
-- `responses` (object or array, required) — Your answers, either as `{questionId: answer, ...}` or as an array of `{questionId (required), answer, prompt, answeredAt}`.
+- `responses` (object or array, required) — Your answers keyed by each question's `responseKey`, either as `{responseKey: answer, ...}` or as an array of `{questionId (the responseKey), answer, prompt, answeredAt}`.
 - `complete` (boolean, optional) — Default `true` marks the survey completed; pass `false` to save progress without completing it.
 
-**When to use it:** To submit or save progress on an assigned survey. Rejected if the `assignment_id` isn't yours, or if the assignment is no longer active (already completed, expired, or cancelled).
+**Result notes:** Each answer must fit its question: one of its options, a list of them for a multi-select, or a number within its min/max for a numeric question. Answers to questions hidden by `visibleIf` are dropped and reported as `droppedKeys`. Completing needs every visible required question answered. A refused submission saves nothing, and a completed survey is locked. **When to use it:** To submit or save progress on an assigned survey. Rejected if the `assignment_id` isn't yours, or if the assignment is no longer active (already completed, expired, or cancelled), or if you declined it (completing a declined survey is refused; saving with `complete: false` still works). Quizzes are taken in the portal, not here.
+
+## Free Content
+
+### list_free_content
+
+**Purpose:** List the free content you can open in The SkillSpout Current (kind, id, and title only). **Parameters:** None. **When to use it:** To see what you can open when your account has free access only.
+
+## Used by the video view only
+
+`get_my_video_cards` and `get_my_video_playback` are app-only tools. The "Your videos" view calls them to show poster images and play a video; your AI client hides them from the model, so you will not call them yourself. They return only videos you are entitled to watch.
+
+## Read and write tools at a glance
+
+- **Write tools:** `create_my_workflow`, `create_my_agent`, `submit_my_survey`. Each changes only your own records.
+- **Read-only tools:** every other tool above.
+
+## Disconnecting
+
+To stop using the connector, remove "The SkillSpout Current" from your AI client's connector settings. This ends your client's access to the server. If your organization manages connectors centrally (for example an Owner or admin), ask them to remove it for everyone. Removing the connector does not delete anything you created through it (agents, workflows, survey responses); those remain in your SkillSpout account.
+
+## Support
+
+For help connecting or using the connector, contact SkillSpout through your usual support channel for your account.
